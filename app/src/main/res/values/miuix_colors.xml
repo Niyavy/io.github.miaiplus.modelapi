@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="miuix_bg">#F4F5F7</color>
+    <color name="miuix_card">#FFFFFF</color>
+    <color name="miuix_title">#1B1B1F</color>
+    <color name="miuix_secondary">#8A8F9A</color>
+    <color name="miuix_section">#7C8AB8</color>
+    <color name="miuix_accent">#3482FF</color>
+    <color name="miuix_track_off">#D8DBE2</color>
+    <color name="miuix_divider">#EEF0F3</color>
+    <color name="miuix_hint">#B0B5BE</color>
+    <color name="miuix_action">#3482FF</color>
+</resources>

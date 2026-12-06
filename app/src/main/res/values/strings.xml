@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="module_name">小爱模型 API</string>
+    <string name="module_description">将超级小爱的模型请求切换到自定义 API（OpenAI / Responses / Anthropic），保留原生对话与工具调用。需 LSPosed API 102。</string>
+    <string name="accessibility_description">小爱模型 API 辅助服务</string>
+</resources>

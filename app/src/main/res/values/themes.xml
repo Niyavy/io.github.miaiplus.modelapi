@@ -1,0 +1,13 @@
+<resources>
+    <color name="settings_background">#F7F7F7</color>
+    <style name="Theme.MiAIPlus" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/miuix_bg</item>
+        <item name="android:statusBarColor">@color/miuix_bg</item>
+        <item name="android:navigationBarColor">@color/miuix_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+        <item name="android:colorAccent">@color/miuix_accent</item>
+    </style>
+</resources>
