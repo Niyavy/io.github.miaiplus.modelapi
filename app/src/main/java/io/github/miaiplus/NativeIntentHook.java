@@ -57,7 +57,7 @@ public final class NativeIntentHook {
             }
         }));
         Class<?> router = Reflector.findClass("com.aios.osbot.router.t", loader);
-        hooks.add(Reflector.findAndHookMethod(router, "f", String.class, new HookCallback() {
+        hooks.add(Reflector.findAndHookMethod(router, HostCompatibility.intentRouterMethod(), String.class, new HookCallback() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 try {
                     if (NativeModelHook.config(context).getBoolean("globalModel")) p.args[0] = IntentProtocol.response((String)p.args[0]);
