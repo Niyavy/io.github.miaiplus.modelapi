@@ -50,7 +50,8 @@ jobs:
           mkdir -p dist ci
           cp app/build/outputs/apk/debug/*.apk dist/miai-modelapi-8.4.30-debug.apk 2>/dev/null || true
           cp app/build/outputs/apk/release/*.apk dist/miai-modelapi-8.4.30-release.apk 2>/dev/null || true
-          tail -c 6000 build.log > ci/last-build.log 2>/dev/null || true
+          tail -c 60000 build.log > ci/last-build.log 2>/dev/null || true
+          grep -nE "^e: |error: |FAILED|What went wrong|Execution failed|Caused by" build.log | head -300 > ci/errors.txt 2>/dev/null || true
           {
             echo "status=${{ job.status }}"
             date -u +%FT%TZ
