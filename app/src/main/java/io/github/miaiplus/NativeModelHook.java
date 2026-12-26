@@ -40,11 +40,14 @@ public final class NativeModelHook {
     public static void install(Context context, ClassLoader loader, List<HookCallback.Unhook> hooks) throws Exception {
         PhoneUseLog.initRemote(context);
         HostTrace.stage("model.plugin_tools");
-        NativePluginTools.install(context, loader, hooks);
+        try { NativePluginTools.install(context, loader, hooks); }
+        catch (Throwable optional) { XiaoAiHook.note("optional:plugin_tools:" + optional); }
         HostTrace.stage("model.turn_lifecycle");
-        NativeTurnLifecycle.install(context, loader, hooks);
+        try { NativeTurnLifecycle.install(context, loader, hooks); }
+        catch (Throwable optional) { XiaoAiHook.note("optional:turn_lifecycle:" + optional); }
         HostTrace.stage("model.intent");
-        NativeIntentHook.install(context, loader, hooks);
+        try { NativeIntentHook.install(context, loader, hooks); }
+        catch (Throwable optional) { XiaoAiHook.note("optional:intent:" + optional); }
         HostTrace.stage("model.reasoning");
         try { NativeReasoningHook.install(context, loader, hooks); }
         catch (Throwable optional) { XiaoAiHook.note("optional:reasoning:" + optional); }
@@ -55,66 +58,70 @@ public final class NativeModelHook {
         try { NativeVoiceRoutingHook.install(context, loader, hooks); }
         catch (Throwable optional) { XiaoAiHook.note("optional:voice_routing:" + optional); }
         HostTrace.stage("model.messages");
-        Class<?> message = Reflector.findClass("com.aios.osbot.agent.model.Message", loader);
-        Class<?> image = Reflector.findClass("com.aios.osbot.agent.model.ImageContent", loader);
-        var imageConstructor = image.getConstructor(String.class, String.class, String.class, int.class, int.class, Long.class);
-        // Only the canonical constructor; a Kotlin synthetic constructor delegates here.
-        for (var constructor : message.getDeclaredConstructors()) {
-            if (constructor.getParameterCount() != 12 || constructor.getParameterTypes()[2] != String.class) continue;
-            hooks.add(Hooks.hookMethod(constructor, new HookCallback() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                    if (!(param.args[2] instanceof String content) || !String.valueOf(param.args[1]).equals("TOOL")) return;
-                    var matcher = FRAME.matcher(content);
-                    if (!matcher.find()) return;
-                    String id = matcher.group(1);
-                    LoadedImage nativeImage;
-                    try { nativeImage = readImage(context, id, imageConstructor); }
-                    catch (Exception e) {
-                        PhoneUseLog.event("image_attach_failed", "route", "message", "frameRef", PhoneUseLog.reference(id));
-                        PhoneUseLog.failure("image_read", e);
-                        param.args[2] = matcher.replaceAll("[截图传输失败，请停止并让用户接管]"); return;
+        Class<?> toolSuccess = null;
+        try {
+            Class<?> message = Reflector.findClass("com.aios.osbot.agent.model.Message", loader);
+            Class<?> image = Reflector.findClass("com.aios.osbot.agent.model.ImageContent", loader);
+            var imageConstructor = image.getConstructor(String.class, String.class, String.class, int.class, int.class, Long.class);
+            // Only the canonical constructor; a Kotlin synthetic constructor delegates here.
+            for (var constructor : message.getDeclaredConstructors()) {
+                if (constructor.getParameterCount() != 12 || constructor.getParameterTypes()[2] != String.class) continue;
+                hooks.add(Hooks.hookMethod(constructor, new HookCallback() {
+                    @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                        if (!(param.args[2] instanceof String content) || !String.valueOf(param.args[1]).equals("TOOL")) return;
+                        var matcher = FRAME.matcher(content);
+                        if (!matcher.find()) return;
+                        String id = matcher.group(1);
+                        LoadedImage nativeImage;
+                        try { nativeImage = readImage(context, id, imageConstructor); }
+                        catch (Exception e) {
+                            PhoneUseLog.event("image_attach_failed", "route", "message", "frameRef", PhoneUseLog.reference(id));
+                            PhoneUseLog.failure("image_read", e);
+                            param.args[2] = matcher.replaceAll("[截图传输失败，请停止并让用户接管]"); return;
+                        }
+                        List<Object> images = new ArrayList<>();
+                        if (param.args[6] instanceof List<?> old) images.addAll(old);
+                        images.add(nativeImage.value()); param.args[6] = images;
+                        param.args[2] = matcher.replaceAll("[本步截图已附加为原生图片]");
+                        nativeImage.attached("message", images.size());
                     }
-                    List<Object> images = new ArrayList<>();
-                    if (param.args[6] instanceof List<?> old) images.addAll(old);
-                    images.add(nativeImage.value()); param.args[6] = images;
-                    param.args[2] = matcher.replaceAll("[本步截图已附加为原生图片]");
-                    nativeImage.attached("message", images.size());
+                }));
+            }
+            // Native UI/CLI wrappers may mark app-tool output as a final direct answer.
+            // Only our structured ongoing observations must be fed back into the agent loop.
+            toolSuccess = Reflector.findClass("com.aios.osbot.tools.ToolResult$Success", loader);
+            var successConstructor = toolSuccess.getDeclaredConstructor(String.class, java.util.Map.class,
+                List.class, List.class, boolean.class, String.class, boolean.class);
+            hooks.add(Hooks.hookMethod(successConstructor, new HookCallback() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                    if (!(param.args[0] instanceof String text)) return;
+                    if (!text.contains("CONTINUE：控屏尚未完成。")) return;
+                    var marker = FRAME.matcher(text);
+                    if (marker.find()) {
+                        try {
+                            LoadedImage nativeImage = readImage(context, marker.group(1), imageConstructor);
+                            List<Object> images = new ArrayList<>();
+                            if (param.args[2] instanceof List<?> old) images.addAll(old);
+                            images.add(nativeImage.value()); param.args[2] = images;
+                            param.args[0] = marker.replaceAll("[本步截图已附加为原生图片]");
+                            nativeImage.attached("tool_success", images.size());
+                        } catch (Exception unavailable) {
+                            PhoneUseLog.event("image_attach_failed", "route", "tool_success", "frameRef", PhoneUseLog.reference(marker.group(1)));
+                            PhoneUseLog.failure("image_read", unavailable);
+                            param.args[0] = marker.replaceAll("[截图不可用；仅可依据无障碍树，无法判断时接管]");
+                        }
+                    }
+                    param.args[4] = false;
+                    if (param.args[1] instanceof java.util.Map<?, ?> metadata) {
+                        var copy = new java.util.HashMap<>(metadata);
+                        copy.remove("cli_internal_direct_answer"); param.args[1] = copy;
+                    }
                 }
             }));
-        }
-        // Native UI/CLI wrappers may mark app-tool output as a final direct answer.
-        // Only our structured ongoing observations must be fed back into the agent loop.
-        Class<?> toolSuccess = Reflector.findClass("com.aios.osbot.tools.ToolResult$Success", loader);
-        var successConstructor = toolSuccess.getDeclaredConstructor(String.class, java.util.Map.class,
-            List.class, List.class, boolean.class, String.class, boolean.class);
-        hooks.add(Hooks.hookMethod(successConstructor, new HookCallback() {
-            @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                if (!(param.args[0] instanceof String text)) return;
-                if (!text.contains("CONTINUE：控屏尚未完成。")) return;
-                var marker = FRAME.matcher(text);
-                if (marker.find()) {
-                    try {
-                        LoadedImage nativeImage = readImage(context, marker.group(1), imageConstructor);
-                        List<Object> images = new ArrayList<>();
-                        if (param.args[2] instanceof List<?> old) images.addAll(old);
-                        images.add(nativeImage.value()); param.args[2] = images;
-                        param.args[0] = marker.replaceAll("[本步截图已附加为原生图片]");
-                        nativeImage.attached("tool_success", images.size());
-                    } catch (Exception unavailable) {
-                        PhoneUseLog.event("image_attach_failed", "route", "tool_success", "frameRef", PhoneUseLog.reference(marker.group(1)));
-                        PhoneUseLog.failure("image_read", unavailable);
-                        param.args[0] = marker.replaceAll("[截图不可用；仅可依据无障碍树，无法判断时接管]");
-                    }
-                }
-                param.args[4] = false;
-                if (param.args[1] instanceof java.util.Map<?, ?> metadata) {
-                    var copy = new java.util.HashMap<>(metadata);
-                    copy.remove("cli_internal_direct_answer"); param.args[1] = copy;
-                }
-            }
-        }));
+        } catch (Throwable optional) { XiaoAiHook.note("optional:messages:" + optional); }
         HostTrace.stage("model.turn_stop");
-        installTurnStop(context, loader, hooks, toolSuccess);
+        try { if (toolSuccess != null) installTurnStop(context, loader, hooks, toolSuccess); }
+        catch (Throwable optional) { XiaoAiHook.note("optional:turn_stop:" + optional); }
         HostTrace.stage("model.transport");
         Class<?> nativeConfig = Reflector.findClass("sm.a", loader);
         var configConstructor = configConstructor(loader);
@@ -123,7 +130,7 @@ public final class NativeModelHook {
         Class<?> openai = Reflector.findClass("qm.i", loader);
         Class<?> ktor = Reflector.findClass("io.ktor.client.HttpClient", loader);
         var openaiConstructor = openai.getConstructor(String.class, String.class, ktor);
-        hooks.add(Hooks.hookMethod(openai.getDeclaredMethod("e",
+        hooks.add(Hooks.hookMethod(openai.getDeclaredMethod(HostCompatibility.headerMethod(),
             Reflector.findClass("io.ktor.client.request.HttpRequestBuilder", loader), String.class, String.class,
             Reflector.findClass(HostCompatibility.choose("qm.f", "dn.f"), loader), String.class), new HookCallback() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -134,13 +141,13 @@ public final class NativeModelHook {
                 Reflector.callMethod(headers, "append", ModelHeaders.SESSION, session);
             }
         }));
-        Method nativeStream = openai.getDeclaredMethod("streamCompletion", List.class, List.class, nativeConfig,
+        Method nativeStream = openai.getDeclaredMethod(HostCompatibility.streamMethod(), List.class, List.class, nativeConfig,
             Reflector.findClass("kotlin.coroutines.Continuation", loader));
         for (String className : new String[]{"qm.c", "um.h", "qm.i", "qm.j", "qm.b"}) {
             Class<?> client = Reflector.findClass(className, loader);
             // The resolved name for this XiaoAi build, as it appears in that build's own stack traces.
             final String clientName = client.getName();
-            Method stream = client.getDeclaredMethod("streamCompletion", List.class, List.class, nativeConfig,
+            Method stream = client.getDeclaredMethod(HostCompatibility.streamMethod(), List.class, List.class, nativeConfig,
                 Reflector.findClass("kotlin.coroutines.Continuation", loader));
             hooks.add(Hooks.hookMethod(stream, new HookCallback() {
                 @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
@@ -179,53 +186,55 @@ public final class NativeModelHook {
             }));
         }
         HostTrace.stage("model.memory");
-        // Claw memory summaries have a separate non-streaming OpenAI path.
-        // Preserve its request/response, retry and cancellation code; replace only
-        // model configuration and the HTTP getter during synchronous request setup.
-        Class<?> memory = Reflector.findClass("ep.j", loader);
-        Method request = memory.getDeclaredMethod("o", nativeConfig, String.class, String.class, String.class,
-            long.class, Reflector.findClass("dp.a", loader), Reflector.findClass("kotlin.coroutines.Continuation", loader));
-        hooks.add(Hooks.hookMethod(request, new HookCallback() {
-            @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
-                if (p.args[0] == null) return; // Coroutine resume: request is already configured.
-                try {
-                Bundle setting = requestConfig(context);
-                if (!setting.getBoolean("globalModel")) return;
-                String endpoint = Endpoint.validate(setting.getString("endpoint", ""));
-                String model = setting.getString("model", "").trim();
-                if (model.isBlank()) { p.setThrowable(new IllegalStateException("请先配置全局模型名称")); return; }
-                p.args[0] = replacement(configConstructor, loader, p.args[0], setting, endpoint, model);
-                p.args[5] = null; // Xiaomi billing/feature query parameters do not apply externally.
-                p.setObjectExtra("memoryTransportPrevious", memoryTransport.get());
-                p.setObjectExtra("memorySettingsPrevious", memorySettings.get());
-                setting = new Bundle(setting);
-                String requestId = (String)p.args[3];
-                setting.putString(ModelHeaders.SESSION, requestId == null || requestId.isBlank()
-                    ? java.util.UUID.randomUUID().toString() : ModelHeaders.identifier("memory:" + requestId));
-                memorySettings.set(setting);
-                memoryTransport.set(true);
-                } catch (Throwable failure) {
-                    PhoneUseLog.hostFailure("native_memory_init", failure);
-                    p.setThrowable(new IllegalStateException("记忆推理模型配置不可用", failure));
+        try {
+            // Claw memory summaries have a separate non-streaming OpenAI path.
+            // Preserve its request/response, retry and cancellation code; replace only
+            // model configuration and the HTTP getter during synchronous request setup.
+            Class<?> memory = Reflector.findClass("ep.j", loader);
+            Method request = memory.getDeclaredMethod(HostCompatibility.memoryRequestMethod(), nativeConfig, String.class, String.class, String.class,
+                long.class, Reflector.findClass("dp.a", loader), Reflector.findClass("kotlin.coroutines.Continuation", loader));
+            hooks.add(Hooks.hookMethod(request, new HookCallback() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    if (p.args[0] == null) return; // Coroutine resume: request is already configured.
+                    try {
+                    Bundle setting = requestConfig(context);
+                    if (!setting.getBoolean("globalModel")) return;
+                    String endpoint = Endpoint.validate(setting.getString("endpoint", ""));
+                    String model = setting.getString("model", "").trim();
+                    if (model.isBlank()) { p.setThrowable(new IllegalStateException("请先配置全局模型名称")); return; }
+                    p.args[0] = replacement(configConstructor, loader, p.args[0], setting, endpoint, model);
+                    p.args[5] = null; // Xiaomi billing/feature query parameters do not apply externally.
+                    p.setObjectExtra("memoryTransportPrevious", memoryTransport.get());
+                    p.setObjectExtra("memorySettingsPrevious", memorySettings.get());
+                    setting = new Bundle(setting);
+                    String requestId = (String)p.args[3];
+                    setting.putString(ModelHeaders.SESSION, requestId == null || requestId.isBlank()
+                        ? java.util.UUID.randomUUID().toString() : ModelHeaders.identifier("memory:" + requestId));
+                    memorySettings.set(setting);
+                    memoryTransport.set(true);
+                    } catch (Throwable failure) {
+                        PhoneUseLog.hostFailure("native_memory_init", failure);
+                        p.setThrowable(new IllegalStateException("记忆推理模型配置不可用", failure));
+                    }
                 }
-            }
-            @Override protected void afterHookedMethod(MethodHookParam p) {
-                Object previous = p.getObjectExtra("memoryTransportPrevious");
-                if (previous instanceof Boolean value) {
-                    if (value) memoryTransport.set(true); else memoryTransport.remove();
-                    Object oldSettings = p.getObjectExtra("memorySettingsPrevious");
-                    if (oldSettings instanceof Bundle bundle) memorySettings.set(bundle); else memorySettings.remove();
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    Object previous = p.getObjectExtra("memoryTransportPrevious");
+                    if (previous instanceof Boolean value) {
+                        if (value) memoryTransport.set(true); else memoryTransport.remove();
+                        Object oldSettings = p.getObjectExtra("memorySettingsPrevious");
+                        if (oldSettings instanceof Bundle bundle) memorySettings.set(bundle); else memorySettings.remove();
+                    }
                 }
-            }
-        }));
-        hooks.add(Reflector.findAndHookMethod("er.a0", loader, "getClient", new HookCallback() {
-            @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (memoryTransport.get()) {
-                    try { p.setResult(cleanHttp(loader, memorySettings.get())); }
-                    catch (Throwable failure) { p.setThrowable(new IllegalStateException("外部记忆推理连接初始化失败", failure)); }
+            }));
+            hooks.add(Reflector.findAndHookMethod("er.a0", loader, HostCompatibility.memoryHttpGetter(), new HookCallback() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    if (memoryTransport.get()) {
+                        try { p.setResult(cleanHttp(loader, memorySettings.get())); }
+                        catch (Throwable failure) { p.setThrowable(new IllegalStateException("外部记忆推理连接初始化失败", failure)); }
+                    }
                 }
-            }
-        }));
+            }));
+        } catch (Throwable optional) { XiaoAiHook.note("optional:memory:" + optional); }
     }
     /**
      * Counts only: how many tools the request carries and whether the two control tools are among them. XiaoAi's
@@ -282,15 +291,15 @@ public final class NativeModelHook {
     private static Object replacement(java.lang.reflect.Constructor<?> configConstructor, ClassLoader loader,
         Object old, Bundle setting, String endpoint, String model) throws Exception {
         Object[] arguments = new Object[]{model,
-                        ((Number)Reflector.callMethod(old, "getTemperature")).doubleValue(),
-                        Reflector.callMethod(old, "getMaxTokens"),
-                        ((Number)Reflector.callMethod(old, "getTopP")).doubleValue(),
-                        endpoint, null, Reflector.callMethod(old, "getSystemPrompt"),
+                        ((Number)Reflector.callMethod(old, HostCompatibility.getter("getTemperature"))).doubleValue(),
+                        Reflector.callMethod(old, HostCompatibility.getter("getMaxTokens")),
+                        ((Number)Reflector.callMethod(old, HostCompatibility.getter("getTopP"))).doubleValue(),
+                        endpoint, null, Reflector.callMethod(old, HostCompatibility.getter("getSystemPrompt")),
                         setting.getString("apiKey", ""), false, "openai", null, false,
                         Reflector.newInstance(Reflector.findClass("sm.f", loader)), null, false};
         if (HostCompatibility.modern()) {
             arguments = java.util.Arrays.copyOf(arguments, 16);
-            arguments[15] = Reflector.callMethod(old, "getSendTopP");
+            arguments[15] = Reflector.callMethod(old, HostCompatibility.getter("getSendTopP"));
         }
         return configConstructor.newInstance(arguments);
     }
