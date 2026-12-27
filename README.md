@@ -35,9 +35,10 @@
 | 8.2.65.4714 | 508002065 |
 | 8.2.66.8912 | 508002066 |
 | 8.3.30.4420 | 508003030 |
-| **8.3.50.9319** | **508003050** |
+| 8.3.50.9319 | 508003050 |
+| **8.4.30.1022** | **508004030** |
 
-> 小爱每次 OTA 都会重排混淆类名，不靠版本前缀或类存在性猜兼容，这是刻意的设计。
+> 当前最新适配版本为 **8.4.30.1022（508004030）**。小爱每次 OTA 都会重排混淆类名，模块不靠版本前缀或类存在性猜兼容；版本名与 versionCode 必须同时精确匹配。
 
 ---
 
@@ -78,11 +79,11 @@
 
 ### 1. 修改 API 后，界面仍显示「专家模式」—— 这是正常的
 
-**在 8.3.50.9319 上，修改大模型 API 后，小爱界面依然会显示「专家」标签。**
+**在 8.3.50.9319 和 8.4.30.1022 上，修改大模型 API 后，小爱界面依然会显示「专家」标签。**
 
 **但请求确实已经走了你配置的模型**，功能完全正常。
 
-这个标签是宿主资源里的固定文案（`string/ai_mode_expert`），与「当前用的是哪个模型」没有绑定关系。由于小爱 UI 层的相关方法在 8.3.50 中签名发生变化（`StandardEditInputView.updateAiModeChip` 的参数类型已改），**目前暂未处理这个显示问题**。
+这个标签是宿主资源里的固定文案（`string/ai_mode_expert`），与「当前用的是哪个模型」没有绑定关系。由于小爱 UI 层的相关方法在 8.3.50 及 8.4.30 中均未作为模型替换主链路处理，**目前暂未处理这个显示问题**。
 
 一句话：**看到「专家」不用管，实际生效的是你的模型。**
 
@@ -90,7 +91,7 @@
 
 | 项 | 表现 |
 | --- | --- |
-| 控屏接管 | `controlApp` 未被 hook（8.3.50 已移出 `UIAgentServiceForOSBot`） |
+| 控屏接管 | `controlApp` 未被 hook（8.3.50 已移出 `UIAgentServiceForOSBot`；8.4.30 仍为非模型可选链路） |
 | 原生推理档位浮窗 | 不出现 |
 | 语音 `needTts` 覆盖 | 可能不精确 |
 
@@ -111,16 +112,22 @@
 
 ### 适配过程
 
-8.3.50.9319（`508003050`）的适配借助了：
+仓库当前包含以下适配版本：
+
+- 8.3.50.9319（`508003050`）
+- **8.4.30.1022（`508004030`，当前最新）**
+
+8.4.30.1022 的适配借助了：
 
 - **[Eta](https://github.com/Mangi-11/Eta)**：在设备上做逆向分析、类名提取、签名核对与构建验证
 - **MT 管理器的 MCP 服务**：直接打开 APK 工作区，检索 dex 结构、读取 smali、交叉引用定位混淆类
 
 适配过程中确认了几个关键点：
 
-- **OkHttp / Okio 整包重排**：`mi2.* → ni2.*`、`fj2.* → gj2.*`（`mi2` 在 8.3.50 已被蓝牙模块占用，不能按包名猜）
-- **记忆摘要 HTTP getter 迁移**：`ur.e0 → ur.i0`
-- **方法级差异**：`UIAgentServiceForOSBot.controlApp` 已移走、`StandardEditInputView.updateAiModeChip` 签名变化、`qq1.f$a` 类消失 —— 这三处都会触发模块的**整体回滚**，是「适配完仍不生效」的真正原因
+- **8.3.50**：OkHttp / Okio 整包重排：`mi2.* → ni2.*`、`fj2.* → gj2.*`（`mi2` 在 8.3.50 已被蓝牙模块占用，不能按包名猜）
+- **8.3.50**：记忆摘要 HTTP getter 迁移：`ur.e0 → ur.i0`
+- **8.4.30**：OkHttp / Okio 恢复为 `okhttp3.*` / `okio.*`，LLM 客户端和模型配置类重新命名，并将记忆摘要请求迁移到 `com.aios.osbot.memory.claw.common.cloudapiservice.LlmService.u(...)`
+- **方法级差异**：`UIAgentServiceForOSBot.controlApp` 已移走、`StandardEditInputView.updateAiModeChip` 签名变化、`qq1.f$a` 类消失 —— 这些非模型链路均按可选阶段处理，不影响模型 API 替换主链路
 
 另外把「非模型链路」的 hook 全部改为**分层容错**：单个组件在 OTA 后改名，不再拖垮整包。
 
@@ -141,10 +148,10 @@
 感谢以下项目与工具：
 
 - [**MiAIPlus**](https://github.com/astoHu1/MiAIPlus) —— 本模块的上游，模型替换链路的原始实现
-- [**Eta**](https://github.com/Mangi-11/Eta) —— 设备端逆向分析、构建与验证环境
-- [**Miuix**](https://github.com/compose-miuix-ui/miuix) —— 设置界面的 UI 组件库
+- **[Eta](https://github.com/Mangi-11/Eta)** —— 设备端逆向分析、构建与验证环境
+- **[Miuix](https://github.com/compose-miuix-ui/miuix)** —— 设置界面的 UI 组件库
 - **MT 管理器** —— 提供 MCP 服务，用于 APK 工作区分析
-- [**LSPosed**](https://github.com/LSPosed/LSPosed) —— 框架支持
+- **[LSPosed](https://github.com/LSPosed/LSPosed)** —— 框架支持
 
 ---
 
