@@ -67,6 +67,9 @@ final class NativeResponsesAdapter {
         Object buffer = Reflector.newInstance(type("zg2.l"));
         Reflector.callMethod(Reflector.callMethod(request, "body"), "writeTo", buffer);
         JSONObject chat = new JSONObject((String)Reflector.callMethod(buffer, "readUtf8"));
+        // Xiaomi-only metadata is not part of Chat Completions and some gateways reject it
+        // while normalizing Chat -> Responses. Strip it before either forwarding or conversion.
+        chat.remove("client_capabilities");
         String model = chat.getString("model");
         boolean anthropic = "anthropic".equals(api);
         boolean convert = anthropic || "responses".equals(api);
