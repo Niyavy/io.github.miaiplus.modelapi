@@ -1,0 +1,53 @@
+name: Publish APK Release
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: contains(github.event.head_commit.message, '[publish-release]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout latest source
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK platform 37
+        run: |
+          SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKMANAGER" --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" 2>&1 | grep -vE "^\[|Fetch remote|Computing updates" || true
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Build release APK
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Create GitHub Release and upload APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: xiaoai-8.4.30.1022
+          target_commitish: ${{ github.sha }}
+          name: 超级小爱模型 API · 8.4.30.1022 适配版
+          body: |
+            基于仓库主分支最新代码构建，适配超级小爱 8.4.30.1022（versionCode 508004030）。
+
+            APK：`miai-modelapi-8.4.30-release.apk`
+
+            安装前请确认 LSPosed 已启用本模块，并按 README 配置模型 API。此发布版使用仓库 CI 的 release 构建配置。
+          draft: false
+          prerelease: false
+          files: app/build/outputs/apk/release/*.apk
+          fail_on_unmatched_files: true
